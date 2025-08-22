@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mental träning för gymnaster — Vanilla JS</title>
+  <style>
+    :root{
+      --fg:#111;--muted:#555;--line:#ddd;--primary:#4a87f7;--chip:#eee;--barbg:#eee;--bar:#4a87f7;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:var(--fg);}
+    .page{max-width:1000px;margin:0 auto;padding:16px}
+    header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
+    input,textarea,button{font:inherit}
+    .input{padding:8px;border:1px solid #ccc;border-radius:8px;min-width:220px}
+    .input-sm{padding:6px 8px;border:1px solid #ccc;border-radius:8px;width:80px}
+    textarea{width:100%;padding:8px;border:1px solid #ccc;border-radius:8px}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+    .tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+    .tab{padding:8px 12px;border:1px solid #ccc;border-radius:999px;background:#fff;cursor:pointer}
+    .tab.active{background:var(--primary);color:#fff;border-color:var(--primary)}
+    .card{border:1px solid var(--line);border-radius:12px;padding:16px;background:#fff}
+    .card h3{margin:0 0 8px 0}
+    .btn{padding:8px 12px;border:1px solid #ccc;border-radius:8px;background:#fff;cursor:pointer}
+    .btn.primary{background:var(--primary);color:#fff;border-color:var(--primary)}
+    .muted{color:var(--muted);font-size:12px}
+    table{width:100%;border-collapse:collapse}
+    th{text-align:left;border-bottom:1px solid #ddd;padding:8px 6px}
+    td{border-top:1px solid #eee;padding:6px}
+    .chip{font-size:12px;background:var(--chip);padding:2px 6px;border-radius:6px}
+    .bar{height:8px;background:var(--barbg);border-radius:6px;overflow:hidden;margin-top:6px}
+    .bar>span{display:block;height:100%;background:var(--bar);width:0}
+    footer{text-align:center;font-size:12px;color:#666;margin-top:24px}
+    details{margin-top:16px}
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header>
+      <div>
+        <h1 style="margin:0">Mental träning för gymnaster — Lite</h1>
+        <p id="hello" class="muted" style="margin:6px 0 0"></p>
+      </div>
+      <input id="nameInput" class="input" placeholder="Ditt namn (valfritt)" />
+    </header>
+
+    <nav class="tabs" id="tabs"></nav>
+
+    <main id="view"></main>
+
+    <footer>Denna version sparar inget — allt försvinner när du uppdaterar sidan.</footer>
+
+    <details>
+      <summary style="cursor:pointer">Utvecklartester (klicka för att visa)</summary>
+      <ul id="tests"></ul>
+    </details>
+  </div>
+
+  <script>
+  // --- State (minne endast) ---
+  const state = {
+    activeTab: 'ovningar',
+    name: '',
+    sessions: [], // {id,type,seconds,date}
+    journal: []   // {id,date,mood,tag,text}
+  };
+
+  // --- Utils ---
+  const uid = (p='id') => `${p}_${Math.random().toString(36).slice(2)}${Date.now()}`;
+  const fmt = (s)=>{
+    const m = String(Math.floor(s/60)).padStart(2,'0');
+    const sec = String(Math.floor(s%60)).padStart(2,'0');
+    return `${m}:${sec}`;
+  };
+  const computeStreak = (sessions)=>{
+    let count=0;
+    for(let i=0;;i++){
+      const d=new Date(); d.setDate(d.getDate()-i);
+      const day=d.toISOString().slice(0,10);
+      const mins=sessions.filter(s=>s.date.slice(0,10)===day).reduce((a,s)=>a+Math.round(s.seconds/60),0);
+      if(mins>=5) count++; else break;
+    }
+    return count;
+  };
+
+  function el(tag, attrs={}, ...children){
+    const e = document.createElement(tag);
+    for(const [k,v] of Object.entries(attrs||{})){
+      if(k==='class') e.className=v; else if(k==='style') e.setAttribute('style', v); else if(k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+    }
+    for(const c of children){
+      if(c==null) continue;
+      if(typeof c === 'string') e.appendChild(document.createTextNode(c));
+      else e.appendChild(c);
+    }
+    return e;
+  }
+
+  function progressBar(value){
+    const outer=el('div',{class:'bar'});
+    const inner=el('span');
+    inner.style.width = Math.max(0,Math.min(100,value||0))+'%';
+    outer.appendChild(inner); return outer;
+  }
+
+  function setTab(tab){ state.activeTab=tab; render(); }
+  function logSession(payload){ state.sessions = [...state.sessions, payload]; render(); }
+
+  // --- Tabs ---
+  function Tabs(){
+    const items=[['ovningar','Övningar'],['ljud','Ljud'],['journal','Journal'],['statistik','Statistik']];
+    return items.map(([key,label])=> el('button', {class:`tab ${state.activeTab===key?'active':''}`, onclick:()=>setTab(key)}, label));
+  }
+
+  // --- Views ---
+  function View(){
+    if(state.activeTab==='ovningar') return Exercises();
+    if(state.activeTab==='ljud') return AudioTab();
+    if(state.activeTab==='journal') return JournalTab();
+    return StatsTab();
+  }
+
+  // Övningar
+  function Exercises(){
+    return el('div',{class:'grid'}, BreathingCard(), VisualizationCard(), SelfTalkCard());
+  }
+
+  function BreathingCard(){
+    const patterns={
+      box:{label:'Box 4-4-4-4', phases:['Andas in','Håll','Andas ut','Håll'], seconds:[4,4,4,4]},
+      calm:{label:'Lugn 5-5', phases:['Andas in','Andas ut'], seconds:[5,5]},
+    };
+    let patternKey='box';
+    let minutes=3; let running=false; let phaseIndex=0; let phaseRemaining=patterns[patternKey].seconds[0]; let totalRemaining=minutes*60; let raf=null; let last=0;
+
+    const title=el('h3',null,'Andningsövning');
+
+    const patternBtns=()=> el('div',{style:'display:flex;gap:8px;flex-wrap:wrap'},
+      ...Object.entries(patterns).map(([k,v])=> el('button',{class:`btn ${k===patternKey?'primary':''}`,onclick:()=>{patternKey=k; phaseIndex=0; phaseRemaining=patterns[patternKey].seconds[0]; upd();}}, v.label))
+    );
+
+    const minutesInput = el('input',{type:'number',min:1,max:30,value:minutes,class:'input-sm',oninput:e=>{minutes=Math.max(1,Math.min(30,Number(e.target.value)||1)); totalRemaining=minutes*60; upd();}});
+
+    const phaseName = el('div',{style:'font-size:16px'});
+    const phaseTime = el('div',{style:'font-family:monospace;font-size:28px;margin-top:6px'});
+    const phaseBar = progressBar(0);
+    const totalLabel = el('div',{class:'muted'},'Passets tid kvar');
+    const totalTime = el('div',{style:'font-family:monospace;font-size:24px'});
+    const totalBar = progressBar(0);
+
+    function upd(){
+      const name = patterns[patternKey].phases[phaseIndex];
+      const maxSec = patterns[patternKey].seconds[phaseIndex];
+      const phaseProg = ((maxSec - phaseRemaining)/maxSec)*100;
+      const totalProg = ((minutes*60 - totalRemaining)/(minutes*60))*100;
+      phaseName.textContent = name;
+      phaseTime.textContent = Math.ceil(phaseRemaining);
+      phaseBar.firstChild.style.width = Math.max(0,Math.min(100,phaseProg))+'%';
+      totalTime.textContent = fmt(totalRemaining);
+      totalBar.firstChild.style.width = Math.max(0,Math.min(100,totalProg))+'%';
+    }
+
+    function tick(now){
+      if(!running) return;
+      if(!last) last=now; const dt=(now-last)/1000; last=now;
+      phaseRemaining -= dt; totalRemaining -= dt;
+      if(phaseRemaining<=0.01){
+        phaseIndex=(phaseIndex+1)%patterns[patternKey].seconds.length;
+        phaseRemaining = patterns[patternKey].seconds[phaseIndex];
+      }
+      if(totalRemaining<=0.01){
+        running=false; cancelAnimationFrame(raf); raf=null; totalRemaining=0;
+        logSession({id:uid('sess'), type:`Andning ${patterns[patternKey].label}`, seconds: minutes*60, date:new Date().toISOString()});
+      } else {
+        raf=requestAnimationFrame(tick);
+      }
+      upd();
+    }
+
+    function startPause(){
+      running=!running; last=0;
+      if(running){ raf=requestAnimationFrame(tick);} else { if(raf) cancelAnimationFrame(raf); }
+      spBtn.textContent = running? 'Pausa':'Starta';
+    }
+    function reset(){ running=false; if(raf) cancelAnimationFrame(raf); raf=null; totalRemaining=minutes*60; phaseIndex=0; phaseRemaining=patterns[patternKey].seconds[0]; spBtn.textContent='Starta'; upd(); }
+
+    const spBtn = el('button',{class:'btn primary',onclick:startPause},'Starta');
+    const resetBtn = el('button',{class:'btn',onclick:reset},'Återställ');
+
+    const card = el('section',{class:'card'},
+      title,
+      el('div',{style:'display:flex;gap:16px;flex-wrap:wrap'},
+        el('div',{style:'flex:1 1 260px'},
+          patternBtns(),
+          el('div',{style:'margin-top:8px'}, el('label',null,'Längd: '), minutesInput, ' min'),
+          el('div',{style:'margin-top:8px;display:flex;gap:8px'}, spBtn, resetBtn),
+          el('p',{class:'muted'},'Tips: andas mjukt genom näsan. Låt axlarna vara tunga.')
+        ),
+        el('div',{style:'flex:1 1 240px'},
+          el('div',{class:'muted',style:'margin-bottom:4px'}, patterns[patternKey].label),
+          el('div',{style:'border:1px solid #ddd;border-radius:12px;padding:16px;text-align:center'},
+            phaseName, phaseTime
+          ),
+          phaseBar,
+          el('div',{style:'margin-top:8px'}, totalLabel, totalTime, totalBar)
+        )
+      )
+    );
+    upd();
+    return card;
+  }
+
+  function VisualizationCard(){
+    let script='Se din övning i 1:a person: start → kraft → landning. Håll fokus på känslan i kroppen.';
+    let minutes=2; let running=false; let remaining=minutes*60; let id=null;
+    const ta = el('textarea',{rows:4,oninput:e=>script=e.target.value}, script);
+    const input = el('input',{type:'number',min:1,max:20,value:minutes,class:'input-sm',oninput:e=>{minutes=Math.max(1,Math.min(20,Number(e.target.value)||1)); remaining=minutes*60; upd();}});
+    const time = el('div',{style:'font-family:monospace;font-size:24px'});
+    const bar = progressBar(0);
+    function upd(){ time.textContent=fmt(remaining); bar.firstChild.style.width=((minutes*60-remaining)/(minutes*60))*100+'%'; }
+    function startPause(){
+      running=!running; sp.textContent = running? 'Pausa':'Starta';
+      if(running){ id=setInterval(()=>{ remaining--; if(remaining<=0){ clearInterval(id); id=null; running=false; logSession({id:uid('sess'), type:'Visualisering', seconds: minutes*60, date:new Date().toISOString()}); } upd();},1000); }
+      else { if(id) { clearInterval(id); id=null; } }
+    }
+    function reset(){ running=false; if(id){clearInterval(id);id=null;} remaining=minutes*60; sp.textContent='Starta'; upd(); }
+    const sp = el('button',{class:'btn primary',onclick:startPause},'Starta');
+    const rs = el('button',{class:'btn',onclick:reset},'Återställ');
+    const card=el('section',{class:'card'},
+      el('h3',null,'Visualisering'), ta,
+      el('div',{style:'margin-top:8px'}, el('label',null,'Längd: '), input, ' min'),
+      el('div',{style:'margin-top:8px;display:flex;gap:8px'}, sp, rs),
+      el('div',{style:'margin-top:8px'}, el('div',{class:'muted'},'Tid kvar'), time, bar)
+    );
+    upd(); return card;
+  }
+
+  function SelfTalkCard(){
+    let mantra='Lugn andning. Stark kropp. Klar hjärna.'; let reps=10; let done=0;
+    const mantraInput=el('input',{class:'input',value:mantra,oninput:e=>mantra=e.target.value});
+    const repsInput=el('input',{type:'number',min:3,max:50,value:reps,class:'input-sm',oninput:e=>{reps=Math.max(3,Math.min(50,Number(e.target.value)||3)); done=0; renderBtns();}});
+    const btnWrap=el('div',{style:'margin-top:8px;display:flex;gap:6px;flex-wrap:wrap'});
+    function renderBtns(){
+      btnWrap.innerHTML='';
+      for(let i=0;i<reps;i++){
+        const b=el('button',{class:`btn ${i<done?'primary':''}`,onclick:()=>{ const next=Math.min(reps,done+1); done=next; renderBtns(); if(next===reps){ logSession({id:uid('sess'), type:'Självprat', seconds: reps*3, date:new Date().toISOString()}); } }}, i<done?'✔':'+');
+        btnWrap.appendChild(b);
+      }
+    }
+    renderBtns();
+    return el('section',{class:'card'},
+      el('h3',null,'Självprat (mantra)'),
+      mantraInput,
+      el('div',{style:'margin-top:8px'}, el('label',null,'Upprepningar: '), repsInput),
+      btnWrap,
+      el('p',{class:'muted'},'Säg mantrat i takt med andningen.')
+    );
+  }
+
+  // Ljud (simulerat)
+  const AUDIO_TITLES=[
+    'Muskulär avslappning','Mental avslappning','Målstyrning','Självförtroende träning','Triggerstyrning','Attitydsträning','Vända negativ inre dialog','Så hanterar du stress och rädsla','Positivt mindset','När du överväger att sluta'
+  ];
+  function AudioTab(){
+    const DEFAULT_SECONDS=5*60; let playingId=null; let remaining=DEFAULT_SECONDS; let timer=null;
+    function start(id){ if(playingId===id) return; stop(); playingId=id; remaining=DEFAULT_SECONDS; upd(); timer=setInterval(()=>{ remaining--; if(remaining<=0){ clearInterval(timer); timer=null; logSession({id:uid('sess'), type:`Ljud – ${AUDIO_TITLES[id]}`, seconds: DEFAULT_SECONDS, date:new Date().toISOString()}); playingId=null; } upd(); },1000); }
+    function pause(){ if(timer){ clearInterval(timer); timer=null; } }
+    function resume(){ if(!playingId || timer) return; timer=setInterval(()=>{ remaining--; if(remaining<=0){ clearInterval(timer); timer=null; logSession({id:uid('sess'), type:`Ljud – ${AUDIO_TITLES[playingId]}`, seconds: DEFAULT_SECONDS, date:new Date().toISOString()}); playingId=null; } upd(); },1000); }
+    function stop(){ if(timer){ clearInterval(timer); timer=null; } playingId=null; upd(); }
+
+    const grid=el('div',{class:'grid'});
+    const time=el('span',{style:'font-family:monospace'});
+
+    function upd(){ time.textContent = fmt(remaining); }
+
+    AUDIO_TITLES.forEach((title,idx)=>{
+      const card=el('div',{class:'card'},
+        el('h3',null,title),
+        el('p',{class:'muted'},'Ca 5 minuter guidad övning (simulerad uppspelning).'),
+        (function(){
+          if(playingId===idx){
+            const wrap=el('div',{style:'display:flex;gap:8px;align-items:center'});
+            const pauseBtn=el('button',{class:'btn primary',onclick:pause},'Pausa');
+            const contBtn=el('button',{class:'btn',onclick:resume},'Fortsätt');
+            const stopBtn=el('button',{class:'btn',onclick:stop},'Stoppa');
+            wrap.append(pauseBtn,contBtn,stopBtn,time);
+            upd(); return wrap;
+          }
+          const play=el('button',{class:'btn primary',onclick:()=>start(idx)},'Spela');
+          return play;
+        })()
+      );
+      grid.appendChild(card);
+    });
+
+    const tip=el('p',{class:'muted'},'Tips: När du har riktiga MP3-filer kan du ersätta detta med en <audio>-spelare och ändå logga pass vid onended.');
+    return el('section',null, grid, tip);
+  }
+
+  // Journal
+  function JournalTab(){
+    let mood=3; let tag='Träning'; let text='';
+    const add=()=>{ if(!text.trim()) return; state.journal=[{id:uid('jnl'), date:new Date().toISOString(), mood, tag, text:text.trim()}, ...state.journal]; render(); };
+
+    const form=el('div',{class:'card'},
+      el('h3',null,'Ny anteckning'),
+      el('div',{style:'display:flex;gap:8px;flex-wrap:wrap'},
+        (function(){ const w=el('div'); w.appendChild(el('label',null,'Humör: ')); [1,2,3,4,5].forEach(n=> w.appendChild(el('button',{class:`btn ${mood===n?'primary':''}`,onclick:()=>{mood=n; render();}}, String(n)))); return w; })(),
+        (function(){ const w=el('div'); w.appendChild(el('label',null,'Etikett: ')); w.appendChild(el('input',{class:'input-sm',value:tag,oninput:e=>tag=e.target.value})); return w; })()
+      ),
+      (function(){ const t=el('textarea',{rows:5,placeholder:'Vad gick bra? Vad tar jag med mig?',oninput:e=>text=e.target.value}); return t; })(),
+      el('button',{class:'btn primary',onclick:add},'Spara')
+    );
+
+    const list=el('div',{class:'grid'});
+    if(state.journal.length===0) list.appendChild(el('div',{class:'card'},'Inga anteckningar ännu.'));
+    state.journal.forEach(e=>{
+      list.appendChild(el('div',{class:'card'},
+        (function(){const top=el('div',{style:'display:flex;justify-content:space-between;align-items:center'});
+          top.appendChild(el('strong',null,new Date(e.date).toLocaleString()));
+          top.appendChild(el('span',{class:'chip'}, e.tag));
+          return top;})(),
+        el('div',{style:'margin:6px 0'}, 'Humör: ', '★'.repeat(e.mood)),
+        el('p',null, e.text)
+      ));
+    });
+
+    return el('section',null, form, list);
+  }
+
+  // Statistik
+  function StatsTab(){
+    const totalMinutes = Math.round(state.sessions.reduce((a,s)=>a+s.seconds,0)/60);
+    const streak = computeStreak(state.sessions);
+    const recent = [...state.sessions].reverse().slice(0,50);
+    const sessionsByDay = (function(){
+      const map={}; state.sessions.forEach(s=>{ const d=s.date.slice(0,10); map[d]=(map[d]||0)+Math.round(s.seconds/60); });
+      const days=14, arr=[]; for(let i=days-1;i>=0;i--){ const d=new Date(); d.setDate(d.getDate()-i); const iso=d.toISOString().slice(0,10); arr.push({date:iso.slice(5), minuter: map[iso]||0}); }
+      return arr;
+    })();
+
+    const overview=el('div',{class:'card'},
+      el('h3',null,'Översikt'),
+      (function(){ const row=el('div',{style:'display:flex;justify-content:space-between'});
+        const a=el('div'); a.appendChild(el('div',{class:'muted'},'Totalt')); a.appendChild(el('div',{style:'font-size:22px'}, String(totalMinutes)+' min'));
+        const b=el('div'); b.appendChild(el('div',{class:'muted'},'Streak')); b.appendChild(el('div',{style:'font-size:22px'}, String(streak)+' dagar'));
+        row.append(a,b); return row; })(),
+      (function(){ const wrap=el('div',{style:'margin-top:10px'});
+        wrap.appendChild(el('div',{class:'muted'},'Senaste 14 dagar (minuter/dag)'));
+        const bars=el('div',{style:'display:grid;grid-template-columns:repeat(14,1fr);gap:4px;align-items:end;height:80px;margin-top:6px'});
+        sessionsByDay.forEach(d=>{ const v=el('div',{title:`${d.date}: ${d.minuter} min`,style:`background:#cde;height:${Math.min(100, d.minuter*5)}%`}); bars.appendChild(v); });
+        const labels=el('div',{style:'display:grid;grid-template-columns:repeat(14,1fr);gap:4px;font-size:10px;color:#555;margin-top:4px'});
+        sessionsByDay.forEach(d=> labels.appendChild(el('div',{style:'text-align:center'}, d.date.slice(2))));
+        wrap.append(bars,labels); return wrap; })()
+    );
+
+    const history=el('div',{class:'card'},
+      el('h3',null,'Passhistorik'),
+      (function(){ if(recent.length===0) return el('div',{class:'muted'},'Inga pass loggade ännu.');
+        const box=el('div',{style:'overflow-x:auto'});
+        const table=el('table');
+        const thead=el('thead'); thead.appendChild(el('tr',null, el('th',null,'Datum'), el('th',null,'Typ'), el('th',null,'Tid')));
+        const tbody=el('tbody');
+        recent.forEach(s=>{ tbody.appendChild(el('tr',null, el('td',null,new Date(s.date).toLocaleString()), el('td',null,s.type), el('td',null, String(Math.round(s.seconds/60))+' min'))); });
+        table.append(thead,tbody); box.appendChild(table); return box; })()
+    );
+
+    return el('section',null, el('div',{class:'grid'}, overview, history));
+  }
+
+  // --- Mount & render ---
+  const tabsEl = document.getElementById('tabs');
+  const viewEl = document.getElementById('view');
+  const nameInput = document.getElementById('nameInput');
+  const hello = document.getElementById('hello');
+
+  nameInput.addEventListener('input', ()=>{ state.name = nameInput.value; renderHello(); });
+
+  function renderHello(){ hello.textContent = `Hej ${state.name || 'gymnast'}! Detta är en ren HTML/JS-version.`; }
+
+  function render(){
+    // tabs
+    tabsEl.innerHTML=''; Tabs().forEach(b=>tabsEl.appendChild(b));
+    // view
+    viewEl.innerHTML=''; viewEl.appendChild(View());
+    renderHello();
+  }
+
+  // --- Dev tests (enkel) ---
+  function tests(){
+    const out=[]; const assert=(name,cond)=> out.push({name,pass:!!cond});
+    assert('fmt(0)=00:00', fmt(0)==='00:00');
+    assert('fmt(125)=02:05', fmt(125)==='02:05');
+    assert('uid unique 50', new Set(Array.from({length:50},()=>uid('t'))).size===50);
+    assert('streak none=0', computeStreak([])===0);
+    const today=new Date(); const iso=d=>d.toISOString(); const add=n=>{const d=new Date(); d.setDate(d.getDate()+n); return d;};
+    assert('streak today 5min=1', computeStreak([{date:iso(today),seconds:300}])===1);
+    assert('streak 2 days=2', computeStreak([{date:iso(today),seconds:300},{date:iso(add(-1)),seconds:300}])===2);
+    document.getElementById('tests').innerHTML = out.map(t=>`<li style="color:${t.pass?'green':'red'}">${t.pass?'✔':'✖'} ${t.name}</li>`).join('');
+  }
+
+  // init
+  render(); tests();
+  </script>
+</body>
+</html>
